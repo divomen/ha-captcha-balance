@@ -46,7 +46,7 @@ def _parse_balance(body: bytes) -> float:
         succeeded = result["status"] == 1
         value = result["request"]
     except (ValueError, TypeError, KeyError) as err:
-        raise CaptchaApiError(f"Unexpected response: {err!r}") from err
+        raise CaptchaApiError(f"Unexpected response: {type(err).__name__}") from err
 
     if not succeeded:
         if value in BAD_KEY_CODES:

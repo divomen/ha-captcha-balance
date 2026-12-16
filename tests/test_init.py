@@ -58,7 +58,7 @@ async def test_unload(hass: HomeAssistant, fake_api: FakeApi) -> None:
 async def test_setup_is_retried(
     hass: HomeAssistant,
     fake_api: FakeApi,
-    no_retry_pause: None,
+    no_retry_pause: list[float],
     freezer: FrozenDateTimeFactory,
 ) -> None:
     entry = make_entry(hass)
@@ -75,7 +75,7 @@ async def test_setup_is_retried(
 
 
 async def test_short_failure_is_retried_within_one_update(
-    hass: HomeAssistant, fake_api: FakeApi, no_retry_pause: None
+    hass: HomeAssistant, fake_api: FakeApi, no_retry_pause: list[float]
 ) -> None:
     fake_api.answer(OSError("down"), OSError("down"), "7")
 
@@ -83,6 +83,7 @@ async def test_short_failure_is_retried_within_one_update(
 
     assert hass.states.get(SENSOR).state == "7.0"
     assert len(fake_api.requests) == 3
+    assert no_retry_pause == [1, 2]
 
 
 async def test_bad_key_is_not_retried_within_one_update(
@@ -113,7 +114,7 @@ async def test_polling_follows_the_interval(
 async def test_sensor_recovers_after_failure(
     hass: HomeAssistant,
     fake_api: FakeApi,
-    no_retry_pause: None,
+    no_retry_pause: list[float],
     freezer: FrozenDateTimeFactory,
     caplog: pytest.LogCaptureFixture,
 ) -> None:

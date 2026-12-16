@@ -3,12 +3,13 @@ from __future__ import annotations
 
 import json
 from collections.abc import Generator
+from types import SimpleNamespace
 from unittest.mock import patch
 from urllib.parse import parse_qs, urlsplit
 
 import pytest
 
-import custom_components.captcha_balance.api as api
+from custom_components.captcha_balance import api, coordinator
 
 
 class FakeApi:
@@ -79,14 +80,16 @@ def fake_api() -> Generator[FakeApi]:
 
 
 @pytest.fixture
-def no_retry_pause() -> Generator[None]:
-    """Skip the pauses between attempts."""
+def no_retry_pause() -> Generator[list[float]]:
+    """Skip the pauses between attempts and record them."""
+    pauses: list[float] = []
 
     async def no_sleep(delay: float) -> None:
-        return None
+        pauses.append(delay)
 
-    with patch("custom_components.captcha_balance.coordinator.asyncio.sleep", no_sleep):
-        yield
+    # Replace the module's own name: patching asyncio.sleep itself would affect HA too.
+    with patch.object(coordinator, "asyncio", SimpleNamespace(sleep=no_sleep)):
+        yield pauses
 
 
 @pytest.fixture(autouse=True)

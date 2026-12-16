@@ -1,6 +1,8 @@
 """Tests for the API client."""
 from __future__ import annotations
 
+import http.client
+
 import pytest
 
 from custom_components.captcha_balance.api import (
@@ -36,13 +38,14 @@ def test_bad_key(fake_api: FakeApi, code: str) -> None:
     [
         "IP_BANNED",
         "not a number",
-        (500, b""),
+        (500, b'{"status": 1, "request": "5"}'),
         (200, b"<html>"),
         (200, b"\xff"),
         (200, b"[]"),
         (200, b'{"status": 1}'),
         OSError("network down"),
         TimeoutError("timed out"),
+        http.client.IncompleteRead(b""),
     ],
 )
 def test_other_failures(fake_api: FakeApi, answer: object) -> None:
