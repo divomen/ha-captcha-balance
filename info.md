@@ -40,21 +40,27 @@ Monitor your RuCaptcha or 2Captcha balance directly in Home Assistant. Both serv
 
 ## Usage
 
-The integration creates a sensor `sensor.captcha_balance` that shows your current balance.
+The integration creates a sensor that shows your current balance: `sensor.rucaptcha_balance` or `sensor.2captcha_balance`, depending on the service. You can add one entry per service.
+
+To change the API key, delete the entry and add the service again. The sensor keeps its entity id and settings.
+
+After a change of the currency label, confirm the new unit in Developer tools > Statistics. Until then Home Assistant stops the long-term statistics of the sensor.
 
 ### Automation Example
+
+Replace the entity id with your own.
 
 ```yaml
 automation:
   - alias: "Low Balance Alert"
     trigger:
       platform: numeric_state
-      entity_id: sensor.captcha_balance
+      entity_id: sensor.rucaptcha_balance
       below: 10
     action:
       service: notify.notify
       data:
-        message: "Captcha service balance is low: {{ states('sensor.captcha_balance') }} {{ state_attr('sensor.captcha_balance', 'unit_of_measurement') }}"
+        message: "Captcha service balance is low: {{ states('sensor.rucaptcha_balance') }} {{ state_attr('sensor.rucaptcha_balance', 'unit_of_measurement') }}"
 ```
 
 ## Support

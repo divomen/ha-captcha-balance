@@ -1,0 +1,215 @@
+"""Tests for setup, polling and the upgrade from 1.2.x."""
+from __future__ import annotations
+
+import asyncio
+
+import pytest
+from freezegun.api import FrozenDateTimeFactory
+from homeassistant.config_entries import ConfigEntryDisabler, ConfigEntryState
+from homeassistant.const import STATE_UNAVAILABLE
+from homeassistant.core import HomeAssistant
+from homeassistant.helpers import entity_registry as er
+from homeassistant.setup import async_setup_component
+from pytest_homeassistant_custom_component.common import MockConfigEntry
+
+from custom_components.captcha_balance.const import DOMAIN
+
+from .common import RUCAPTCHA, TWOCAPTCHA, advance, make_entry, set_up
+from .conftest import FakeApi
+
+SENSOR = "sensor.rucaptcha_balance"
+OLD_UNIQUE_ID = "captcha_balance"
+
+
+def add_old_row(
+    hass: HomeAssistant, entry: MockConfigEntry, object_id: str = "my_balance"
+) -> str:
+    """Register the sensor as 1.2.x did."""
+    row = er.async_get(hass).async_get_or_create(
+        "sensor",
+        DOMAIN,
+        OLD_UNIQUE_ID,
+        config_entry=entry,
+        suggested_object_id=object_id,
+    )
+    er.async_get(hass).async_update_entity(row.entity_id, name="My balance")
+    return row.entity_id
+
+
+async def test_sensor(hass: HomeAssistant, fake_api: FakeApi) -> None:
+    await set_up(hass, make_entry(hass))
+
+    state = hass.states.get(SENSOR)
+    assert state.state == "42.5"
+    assert state.attributes["unit_of_measurement"] == "RUB"
+    assert state.attributes["balance_status"] == "medium"
+
+
+async def test_unload(hass: HomeAssistant, fake_api: FakeApi) -> None:
+    entry = make_entry(hass)
+    await set_up(hass, entry)
+
+    assert await hass.config_entries.async_unload(entry.entry_id)
+    assert entry.state is ConfigEntryState.NOT_LOADED
+
+
+async def test_setup_is_retried(
+    hass: HomeAssistant,
+    fake_api: FakeApi,
+    no_retry_pause: None,
+    freezer: FrozenDateTimeFactory,
+) -> None:
+    entry = make_entry(hass)
+    fake_api.answer(OSError("down"))
+    await set_up(hass, entry)
+    assert entry.state is ConfigEntryState.SETUP_RETRY
+
+    fake_api.answer("7")
+    await advance(hass, freezer, 5)
+
+    assert entry.state is ConfigEntryState.LOADED
+    assert hass.states.get(SENSOR).state == "7.0"
+
+
+async def test_short_failure_is_retried_within_one_update(
+    hass: HomeAssistant, fake_api: FakeApi, no_retry_pause: None
+) -> None:
+    fake_api.answer(OSError("down"), OSError("down"), "7")
+
+    await set_up(hass, make_entry(hass))
+
+    assert hass.states.get(SENSOR).state == "7.0"
+    assert len(fake_api.requests) == 3
+
+
+async def test_bad_key_is_not_retried_within_one_update(
+    hass: HomeAssistant, fake_api: FakeApi
+) -> None:
+    entry = make_entry(hass)
+    fake_api.answer("ERROR_KEY_DOES_NOT_EXIST")
+
+    await set_up(hass, entry)
+
+    assert entry.state is ConfigEntryState.SETUP_RETRY
+    assert len(fake_api.requests) == 1
+
+
+async def test_polling_follows_the_interval(
+    hass: HomeAssistant, fake_api: FakeApi, freezer: FrozenDateTimeFactory
+) -> None:
+    await set_up(hass, make_entry(hass, update_interval=60))
+    assert len(fake_api.requests) == 1
+
+    await advance(hass, freezer, 59)
+    assert len(fake_api.requests) == 1
+
+    await advance(hass, freezer, 2)
+    assert len(fake_api.requests) == 2
+
+
+async def test_sensor_recovers_after_failure(
+    hass: HomeAssistant,
+    fake_api: FakeApi,
+    no_retry_pause: None,
+    freezer: FrozenDateTimeFactory,
+) -> None:
+    await set_up(hass, make_entry(hass, update_interval=10))
+
+    fake_api.answer(OSError("down"))
+    await advance(hass, freezer, 11)
+    assert hass.states.get(SENSOR).state == STATE_UNAVAILABLE
+
+    fake_api.answer("7")
+    await advance(hass, freezer, 11)
+    assert hass.states.get(SENSOR).state == "7.0"
+
+
+async def test_both_services(hass: HomeAssistant, fake_api: FakeApi) -> None:
+    fake_api.answer("1", domain=RUCAPTCHA)
+    fake_api.answer("2", domain=TWOCAPTCHA)
+    make_entry(hass, RUCAPTCHA)
+    await set_up(hass, make_entry(hass, TWOCAPTCHA))
+
+    assert hass.states.get(SENSOR).state == "1.0"
+    assert hass.states.get("sensor.2captcha_balance").state == "2.0"
+
+
+async def test_upgrade_keeps_the_entity(hass: HomeAssistant, fake_api: FakeApi) -> None:
+    entry = make_entry(hass, TWOCAPTCHA)
+    entity_id = add_old_row(hass, entry)
+    await set_up(hass, make_entry(hass, RUCAPTCHA))
+
+    row = er.async_get(hass).async_get(entity_id)
+    assert (row.unique_id, row.name) == (TWOCAPTCHA, "My balance")
+    assert hass.states.get(entity_id).state == "42.5"
+    assert hass.states.get(SENSOR).state == "42.5"
+    assert len(er.async_get(hass).entities) == 2
+
+
+async def test_upgrade_without_api_then_new_key(
+    hass: HomeAssistant, fake_api: FakeApi
+) -> None:
+    entry = make_entry(hass, TWOCAPTCHA)
+    entity_id = add_old_row(hass, entry)
+    fake_api.answer("ERROR_KEY_DOES_NOT_EXIST")
+    await set_up(hass, entry)
+    await hass.config_entries.async_remove(entry.entry_id)
+    await hass.async_block_till_done()
+    assert er.async_get(hass).async_get(entity_id) is None
+
+    fake_api.answer("7")
+    await set_up(hass, make_entry(hass, TWOCAPTCHA))
+
+    assert hass.states.get(entity_id).state == "7.0"
+
+
+@pytest.mark.parametrize("owner_disabled_by", [None, ConfigEntryDisabler.USER])
+async def test_upgrade_with_two_entries_of_one_service(
+    hass: HomeAssistant,
+    fake_api: FakeApi,
+    owner_disabled_by: ConfigEntryDisabler | None,
+) -> None:
+    owner = make_entry(hass, disabled_by=owner_disabled_by)
+    entity_id = add_old_row(hass, owner)
+    other = make_entry(hass)
+
+    await async_setup_component(hass, DOMAIN, {})
+    await asyncio.gather(
+        *(
+            hass.config_entries.async_setup(entry.entry_id)
+            for entry in (other, owner)
+            if entry.state is ConfigEntryState.NOT_LOADED and not entry.disabled_by
+        )
+    )
+    await hass.async_block_till_done()
+
+    assert list(er.async_get(hass).entities) == [entity_id]
+    assert hass.states.get(entity_id).state == "42.5"
+
+
+async def test_upgrade_after_downgrade_changes_nothing(
+    hass: HomeAssistant, fake_api: FakeApi
+) -> None:
+    entry = make_entry(hass)
+    current = er.async_get(hass).async_get_or_create(
+        "sensor", DOMAIN, RUCAPTCHA, config_entry=entry, suggested_object_id="current"
+    )
+    extra = add_old_row(hass, entry, "extra")
+
+    await set_up(hass, entry)
+
+    assert er.async_get(hass).async_get(extra).unique_id == OLD_UNIQUE_ID
+    assert hass.states.get(current.entity_id).state == "42.5"
+
+
+async def test_upgrade_of_a_disabled_entry_when_enabled(
+    hass: HomeAssistant, fake_api: FakeApi
+) -> None:
+    entry = make_entry(hass, disabled_by=ConfigEntryDisabler.USER)
+    entity_id = add_old_row(hass, entry)
+
+    await hass.config_entries.async_set_disabled_by(entry.entry_id, None)
+    await hass.async_block_till_done()
+
+    assert er.async_get(hass).async_get(entity_id).unique_id == RUCAPTCHA
+    assert hass.states.get(entity_id).state == "42.5"
