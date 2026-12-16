@@ -2,7 +2,7 @@
 
 All notable changes to this project will be documented in this file.
 
-## [1.3.0] - Unreleased
+## [1.3.0] - 2026-12-16
 
 Requires Home Assistant 2025.8 or newer.
 
