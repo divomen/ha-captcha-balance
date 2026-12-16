@@ -2,6 +2,33 @@
 
 All notable changes to this project will be documented in this file.
 
+## [1.3.0] - 2026-12-16
+
+Requires Home Assistant 2025.8 or newer.
+
+### Fixed
+- The options form failed to open
+- The configured update interval was ignored: the balance was read every minute
+- The sensor did not appear if the service was unreachable while Home Assistant started; setup is now retried
+- RuCaptcha and 2Captcha could not be used at the same time
+- Forms showed raw field names instead of labels
+- An IP ban or another API error was reported as an invalid API key
+- One failure was logged up to three times on every update
+
+### Changed
+- Only one entry per service can be added
+- The sensor has a new internal unique id; its entity id, history and settings are kept
+
+### Upgrade notes
+- If both services are configured, check which one the old sensor shows: on 1.2.x they shared one sensor
+- To replace the API key, first update and start Home Assistant once with the entry enabled, then delete the entry and add it again. Deleting it on 1.2.x loses the entity id
+- To go back to 1.2.x, restore a Home Assistant backup. A plain downgrade creates a second sensor and the original one stops updating; after updating again, delete the second sensor by hand
+
+## [1.2.1] - 2025-07-10
+
+### Fixed
+- HACS and hassfest validation errors
+
 ## [1.2.0] - 2025-07-10
 
 ### BREAKING CHANGES

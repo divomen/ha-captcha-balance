@@ -1,3 +1,7 @@
 /CLAUDE.md
 /.venv/
 /.idea/
+/hacs-default/
+/brands/
+__pycache__/
+.pytest_cache/
