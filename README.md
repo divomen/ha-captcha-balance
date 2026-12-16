@@ -63,5 +63,6 @@ automation:
 If the sensor shows as unavailable:
 1. Check your API key is correct for the selected service
 2. Ensure you have internet connectivity
-3. Check the Home Assistant logs for error messages
+3. Check the Home Assistant logs for error messages. If the setup failed, the reason is on the integration's page in Settings > Devices & services
 4. Verify your account is active and has sufficient funds
+5. After a failed update the sensor is read again at the next interval. With a long interval, reload the entry to read it at once

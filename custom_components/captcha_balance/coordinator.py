@@ -31,7 +31,7 @@ class CaptchaDataUpdateCoordinator(DataUpdateCoordinator[float]):
             hass,
             _LOGGER,
             config_entry=entry,
-            name=DOMAIN,
+            name=f"{DOMAIN} {settings['api_domain']}",
             update_interval=timedelta(minutes=settings["update_interval"]),
         )
         self.api_domain: str = settings["api_domain"]
@@ -40,19 +40,13 @@ class CaptchaDataUpdateCoordinator(DataUpdateCoordinator[float]):
 
     async def _async_update_data(self) -> float:
         """Read the balance, with a few attempts for short failures."""
-        for pause in RETRY_PAUSES_SECONDS:
+        pauses = list(RETRY_PAUSES_SECONDS)
+        while True:
             try:
-                return await self._async_get_balance()
-            except CaptchaAuthError as err:
-                raise UpdateFailed(str(err)) from err
-            except CaptchaApiError:
-                await asyncio.sleep(pause)
-        try:
-            return await self._async_get_balance()
-        except CaptchaApiError as err:
-            raise UpdateFailed(str(err)) from err
-
-    async def _async_get_balance(self) -> float:
-        return await self.hass.async_add_executor_job(
-            get_balance, self._api_key, self.api_domain
-        )
+                return await self.hass.async_add_executor_job(
+                    get_balance, self._api_key, self.api_domain
+                )
+            except CaptchaApiError as err:
+                if isinstance(err, CaptchaAuthError) or not pauses:
+                    raise UpdateFailed(str(err)) from err
+            await asyncio.sleep(pauses.pop(0))

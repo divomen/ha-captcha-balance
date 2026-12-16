@@ -16,6 +16,8 @@ class FakeApi:
 
     def __init__(self) -> None:
         self.requests: list[tuple[str, str]] = []
+        self.timeouts: list[float | None] = []
+        self.open_connections = 0
         self.answers: dict[str, list[tuple[int, bytes] | Exception]] = {}
 
     def answer(self, *answers: object, domain: str = "*") -> None:
@@ -31,7 +33,11 @@ class FakeApi:
 
     def handle(self, domain: str, url: str) -> tuple[int, bytes]:
         """Record one request and return its answer."""
-        self.requests.append((domain, parse_qs(urlsplit(url).query)["key"][0]))
+        parts = urlsplit(url)
+        query = parse_qs(parts.query)
+        assert parts.path == "/res.php"
+        assert (query["action"], query["json"]) == (["getbalance"], ["1"])
+        self.requests.append((domain, query["key"][0]))
         script = self.answers.get(domain) or self.answers["*"]
         answer = script.pop(0) if len(script) > 1 else script[0]
         if isinstance(answer, Exception):
@@ -54,8 +60,10 @@ def fake_api() -> Generator[FakeApi]:
             return self._body
 
     class Connection:
-        def __init__(self, host: str, *args: object, **kwargs: object) -> None:
+        def __init__(self, host: str, timeout: float | None = None) -> None:
             self._host = host
+            fake.timeouts.append(timeout)
+            fake.open_connections += 1
 
         def request(self, method: str, url: str) -> None:
             self._response = Response(*fake.handle(self._host, url))
@@ -64,7 +72,7 @@ def fake_api() -> Generator[FakeApi]:
             return self._response
 
         def close(self) -> None:
-            pass
+            fake.open_connections -= 1
 
     with patch.object(api.http.client, "HTTPSConnection", Connection):
         yield fake

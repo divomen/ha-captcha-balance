@@ -76,20 +76,13 @@ class OptionsFlowHandler(config_entries.OptionsFlowWithReload):
         if user_input is not None:
             return self.async_create_entry(title="", data=user_input)
 
+        settings = {**self.config_entry.data, **self.config_entry.options}
         options_schema = vol.Schema(
             {
                 vol.Optional(
-                    "update_interval",
-                    default=self.config_entry.options.get(
-                        "update_interval", self.config_entry.data.get("update_interval", 1)
-                    ),
+                    "update_interval", default=settings["update_interval"]
                 ): vol.All(vol.Coerce(int), vol.Range(min=1, max=1440)),
-                vol.Optional(
-                    "currency",
-                    default=self.config_entry.options.get(
-                        "currency", self.config_entry.data.get("currency", "RUB")
-                    ),
-                ): vol.In(CURRENCIES),
+                vol.Optional("currency", default=settings["currency"]): vol.In(CURRENCIES),
             }
         )
 

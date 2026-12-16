@@ -40,6 +40,7 @@ async def test_add(hass: HomeAssistant, fake_api: FakeApi) -> None:
     assert result["type"] is FlowResultType.CREATE_ENTRY
     assert result["title"] == "RuCaptcha"
     assert result["data"] == USER_INPUT
+    assert fake_api.requests[0] == (RUCAPTCHA, "n" * 32)
 
 
 @pytest.mark.parametrize(
@@ -75,8 +76,10 @@ async def test_one_entry_per_service(
     assert result["type"] is FlowResultType.ABORT
     assert result["reason"] == "already_configured"
 
+    fake_api.requests.clear()
     other = await submit(hass, USER_INPUT | {"api_domain": TWOCAPTCHA})
     assert other["type"] is FlowResultType.CREATE_ENTRY
+    assert fake_api.requests[0] == (TWOCAPTCHA, "n" * 32)
 
 
 async def test_options(hass: HomeAssistant, fake_api: FakeApi) -> None:
@@ -95,6 +98,9 @@ async def test_options(hass: HomeAssistant, fake_api: FakeApi) -> None:
     assert entry.runtime_data.update_interval.total_seconds() == 300
     state = hass.states.get("sensor.rucaptcha_balance")
     assert state.attributes["unit_of_measurement"] == "EUR"
+
+    form = await hass.config_entries.options.async_init(entry.entry_id)
+    assert form["data_schema"]({}) == {"update_interval": 5, "currency": "EUR"}
 
 
 def test_translations() -> None:

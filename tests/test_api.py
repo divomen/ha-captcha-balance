@@ -19,6 +19,8 @@ def test_balance(fake_api: FakeApi, api_domain: str) -> None:
 
     assert get_balance("my key", api_domain) == 14522.17
     assert fake_api.requests == [(api_domain, "my key")]
+    assert fake_api.timeouts == [15]
+    assert fake_api.open_connections == 0
 
 
 @pytest.mark.parametrize("code", ["ERROR_KEY_DOES_NOT_EXIST", "ERROR_WRONG_USER_KEY"])
@@ -51,3 +53,4 @@ def test_other_failures(fake_api: FakeApi, answer: object) -> None:
 
     assert not isinstance(error.value, CaptchaAuthError)
     assert "secret" not in str(error.value)
+    assert fake_api.open_connections == 0

@@ -2,6 +2,7 @@
 from __future__ import annotations
 
 import asyncio
+from unittest.mock import patch
 
 import pytest
 from freezegun.api import FrozenDateTimeFactory
@@ -13,6 +14,7 @@ from homeassistant.setup import async_setup_component
 from pytest_homeassistant_custom_component.common import MockConfigEntry
 
 from custom_components.captcha_balance.const import DOMAIN
+from custom_components.captcha_balance.coordinator import CaptchaDataUpdateCoordinator
 
 from .common import RUCAPTCHA, TWOCAPTCHA, advance, make_entry, set_up
 from .conftest import FakeApi
@@ -63,6 +65,7 @@ async def test_setup_is_retried(
     fake_api.answer(OSError("down"))
     await set_up(hass, entry)
     assert entry.state is ConfigEntryState.SETUP_RETRY
+    assert len(fake_api.requests) == 3
 
     fake_api.answer("7")
     await advance(hass, freezer, 5)
@@ -112,12 +115,16 @@ async def test_sensor_recovers_after_failure(
     fake_api: FakeApi,
     no_retry_pause: None,
     freezer: FrozenDateTimeFactory,
+    caplog: pytest.LogCaptureFixture,
 ) -> None:
     await set_up(hass, make_entry(hass, update_interval=10))
 
     fake_api.answer(OSError("down"))
-    await advance(hass, freezer, 11)
+    await advance(hass, freezer, 21)
     assert hass.states.get(SENSOR).state == STATE_UNAVAILABLE
+    errors = [r.getMessage() for r in caplog.records if r.levelname == "ERROR"]
+    assert len(errors) == 1
+    assert RUCAPTCHA in errors[0]
 
     fake_api.answer("7")
     await advance(hass, freezer, 11)
@@ -173,15 +180,19 @@ async def test_upgrade_with_two_entries_of_one_service(
     entity_id = add_old_row(hass, owner)
     other = make_entry(hass)
 
-    await async_setup_component(hass, DOMAIN, {})
-    await asyncio.gather(
-        *(
-            hass.config_entries.async_setup(entry.entry_id)
-            for entry in (other, owner)
-            if entry.state is ConfigEntryState.NOT_LOADED and not entry.disabled_by
-        )
-    )
-    await hass.async_block_till_done()
+    update = CaptchaDataUpdateCoordinator._async_update_data
+
+    async def owner_answers_last(coordinator: CaptchaDataUpdateCoordinator) -> float:
+        if coordinator.config_entry is owner:
+            while other.state is not ConfigEntryState.LOADED:
+                await asyncio.sleep(0)
+        return await update(coordinator)
+
+    with patch.object(
+        CaptchaDataUpdateCoordinator, "_async_update_data", owner_answers_last
+    ):
+        await async_setup_component(hass, DOMAIN, {})
+        await hass.async_block_till_done()
 
     assert list(er.async_get(hass).entities) == [entity_id]
     assert hass.states.get(entity_id).state == "42.5"
