@@ -2,6 +2,25 @@
 
 All notable changes to this project will be documented in this file.
 
+## [1.4.0] - 2026-12-17
+
+### Added
+- When the service rejects the API key, Home Assistant asks for a new one
+- The API key can be changed with **Reconfigure**, without deleting the entry
+- A new 2Captcha entry gets the currency label USD; RuCaptcha keeps RUB
+
+### Changed
+- The balance is read every 15 minutes; the update interval is no longer an option. Existing entries switch to 15 minutes. To read more often, call `homeassistant.update_entity` from an automation
+- The add form asks only for the service and the API key; the currency label is set in the options
+- Uses the current balance API (`POST /getBalance`) through the Home Assistant HTTP session; the API key is no longer part of the URL
+- Only network failures are retried within one update; API errors such as an IP ban are not
+- The sensor is no longer a diagnostic entity, so it appears on generated dashboards
+- The device is shown as a service
+- The `last_update_success` attribute is removed: when an update fails the sensor is unavailable
+
+### Removed
+- `info.md`: HACS shows README.md
+
 ## [1.3.1] - 2026-12-17
 
 ### Added

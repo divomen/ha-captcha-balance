@@ -1,13 +1,15 @@
 """Tests for the API client."""
 from __future__ import annotations
 
-import http.client
-
+import aiohttp
+from homeassistant.core import HomeAssistant
+from homeassistant.helpers.aiohttp_client import async_get_clientsession
 import pytest
 
 from custom_components.captcha_balance.api import (
     CaptchaApiError,
     CaptchaAuthError,
+    CaptchaConnectionError,
     get_balance,
 )
 
@@ -15,22 +17,42 @@ from .common import RUCAPTCHA, TWOCAPTCHA
 from .conftest import FakeApi
 
 
-@pytest.mark.parametrize("api_domain", [RUCAPTCHA, TWOCAPTCHA])
-def test_balance(fake_api: FakeApi, api_domain: str) -> None:
-    fake_api.answer("14522.17")
+async def read(hass: HomeAssistant, api_key: str, api_domain: str = RUCAPTCHA) -> float:
+    return await get_balance(async_get_clientsession(hass), api_key, api_domain)
 
-    assert get_balance("my key", api_domain) == 14522.17
+
+@pytest.mark.parametrize("api_domain", [RUCAPTCHA, TWOCAPTCHA])
+async def test_balance(hass: HomeAssistant, fake_api: FakeApi, api_domain: str) -> None:
+    fake_api.answer(14522.17)
+
+    assert await read(hass, "my key", api_domain) == 14522.17
     assert fake_api.requests == [(api_domain, "my key")]
-    assert fake_api.timeouts == [15]
-    assert fake_api.open_connections == 0
 
 
 @pytest.mark.parametrize("code", ["ERROR_KEY_DOES_NOT_EXIST", "ERROR_WRONG_USER_KEY"])
-def test_bad_key(fake_api: FakeApi, code: str) -> None:
+async def test_bad_key(hass: HomeAssistant, fake_api: FakeApi, code: str) -> None:
     fake_api.answer(code)
 
     with pytest.raises(CaptchaAuthError, match=code):
-        get_balance("key", RUCAPTCHA)
+        await read(hass, "key")
+
+
+@pytest.mark.parametrize(
+    "answer",
+    [
+        (500, b""),
+        (503, b"<html>"),
+        aiohttp.ClientConnectionError("network down"),
+        TimeoutError("timed out"),
+    ],
+)
+async def test_service_unreachable(
+    hass: HomeAssistant, fake_api: FakeApi, answer: object
+) -> None:
+    fake_api.answer(answer)
+
+    with pytest.raises(CaptchaConnectionError):
+        await read(hass, "secret")
 
 
 @pytest.mark.parametrize(
@@ -38,22 +60,21 @@ def test_bad_key(fake_api: FakeApi, code: str) -> None:
     [
         "IP_BANNED",
         "not a number",
-        (500, b'{"status": 1, "request": "5"}'),
+        (403, b""),
         (200, b"<html>"),
         (200, b"\xff"),
         (200, b"[]"),
-        (200, b'{"status": 1}'),
-        OSError("network down"),
-        TimeoutError("timed out"),
-        http.client.IncompleteRead(b""),
+        (200, b'{"errorId": 0}'),
+        (200, b'{"balance": 5}'),
     ],
 )
-def test_other_failures(fake_api: FakeApi, answer: object) -> None:
+async def test_other_failures(
+    hass: HomeAssistant, fake_api: FakeApi, answer: object
+) -> None:
     fake_api.answer(answer)
 
     with pytest.raises(CaptchaApiError) as error:
-        get_balance("secret", RUCAPTCHA)
+        await read(hass, "secret")
 
-    assert not isinstance(error.value, CaptchaAuthError)
+    assert not isinstance(error.value, (CaptchaAuthError, CaptchaConnectionError))
     assert "secret" not in str(error.value)
-    assert fake_api.open_connections == 0

@@ -4,12 +4,13 @@ from __future__ import annotations
 import asyncio
 from unittest.mock import patch
 
+import aiohttp
 import pytest
 from freezegun.api import FrozenDateTimeFactory
 from homeassistant.config_entries import ConfigEntryDisabler, ConfigEntryState
 from homeassistant.const import STATE_UNAVAILABLE
 from homeassistant.core import HomeAssistant
-from homeassistant.helpers import entity_registry as er
+from homeassistant.helpers import device_registry as dr, entity_registry as er
 from homeassistant.setup import async_setup_component
 from pytest_homeassistant_custom_component.common import MockConfigEntry
 
@@ -21,6 +22,7 @@ from .conftest import FakeApi
 
 SENSOR = "sensor.rucaptcha_balance"
 OLD_UNIQUE_ID = "captcha_balance"
+DOWN = aiohttp.ClientConnectionError("down")
 
 
 def add_old_row(
@@ -39,12 +41,33 @@ def add_old_row(
 
 
 async def test_sensor(hass: HomeAssistant, fake_api: FakeApi) -> None:
-    await set_up(hass, make_entry(hass))
+    entry = make_entry(hass)
+    await set_up(hass, entry)
 
     state = hass.states.get(SENSOR)
     assert state.state == "42.5"
+    assert state.name == "RuCaptcha Balance"
     assert state.attributes["unit_of_measurement"] == "RUB"
     assert state.attributes["balance_status"] == "medium"
+    assert state.attributes["icon"] == "mdi:cash-minus"
+    assert "last_update_success" not in state.attributes
+    assert er.async_get(hass).async_get(SENSOR).entity_category is None
+    [device] = dr.async_entries_for_config_entry(dr.async_get(hass), entry.entry_id)
+    assert device.entry_type is dr.DeviceEntryType.SERVICE
+
+
+@pytest.mark.parametrize(
+    ("balance", "level", "icon"),
+    [(9.99, "low", "mdi:cash-remove"), (100, "high", "mdi:cash-multiple")],
+)
+async def test_balance_levels(
+    hass: HomeAssistant, fake_api: FakeApi, balance: float, level: str, icon: str
+) -> None:
+    fake_api.answer(balance)
+    await set_up(hass, make_entry(hass))
+
+    state = hass.states.get(SENSOR)
+    assert (state.attributes["balance_status"], state.attributes["icon"]) == (level, icon)
 
 
 async def test_unload(hass: HomeAssistant, fake_api: FakeApi) -> None:
@@ -62,12 +85,12 @@ async def test_setup_is_retried(
     freezer: FrozenDateTimeFactory,
 ) -> None:
     entry = make_entry(hass)
-    fake_api.answer(OSError("down"))
+    fake_api.answer(DOWN)
     await set_up(hass, entry)
     assert entry.state is ConfigEntryState.SETUP_RETRY
     assert len(fake_api.requests) == 3
 
-    fake_api.answer("7")
+    fake_api.answer(7)
     await advance(hass, freezer, 5)
 
     assert entry.state is ConfigEntryState.LOADED
@@ -77,7 +100,7 @@ async def test_setup_is_retried(
 async def test_short_failure_is_retried_within_one_update(
     hass: HomeAssistant, fake_api: FakeApi, no_retry_pause: list[float]
 ) -> None:
-    fake_api.answer(OSError("down"), OSError("down"), "7")
+    fake_api.answer(DOWN, (502, b""), 7)
 
     await set_up(hass, make_entry(hass))
 
@@ -86,25 +109,43 @@ async def test_short_failure_is_retried_within_one_update(
     assert no_retry_pause == [1, 2]
 
 
-async def test_bad_key_is_not_retried_within_one_update(
-    hass: HomeAssistant, fake_api: FakeApi
+@pytest.mark.parametrize("answer", ["ERROR_KEY_DOES_NOT_EXIST", "IP_BANNED"])
+async def test_api_errors_are_not_retried_within_one_update(
+    hass: HomeAssistant, fake_api: FakeApi, no_retry_pause: list[float], answer: str
 ) -> None:
-    entry = make_entry(hass)
-    fake_api.answer("ERROR_KEY_DOES_NOT_EXIST")
+    fake_api.answer(answer)
 
-    await set_up(hass, entry)
+    await set_up(hass, make_entry(hass))
 
-    assert entry.state is ConfigEntryState.SETUP_RETRY
     assert len(fake_api.requests) == 1
+    assert no_retry_pause == []
 
 
-async def test_polling_follows_the_interval(
+async def test_rejected_key_while_running_starts_reauth(
     hass: HomeAssistant, fake_api: FakeApi, freezer: FrozenDateTimeFactory
 ) -> None:
-    await set_up(hass, make_entry(hass, update_interval=60))
+    entry = make_entry(hass)
+    await set_up(hass, entry)
+
+    fake_api.answer("ERROR_KEY_DOES_NOT_EXIST")
+    await advance(hass, freezer, 16)
+
+    [flow] = hass.config_entries.flow.async_progress()
+    assert flow["context"]["source"] == "reauth"
+    assert flow["context"]["entry_id"] == entry.entry_id
+
+
+@pytest.mark.parametrize("options", [{}, {"update_interval": 1, "currency": "RUB"}])
+async def test_polling_every_15_minutes(
+    hass: HomeAssistant,
+    fake_api: FakeApi,
+    freezer: FrozenDateTimeFactory,
+    options: dict,
+) -> None:
+    await set_up(hass, make_entry(hass, options=options))
     assert len(fake_api.requests) == 1
 
-    await advance(hass, freezer, 59)
+    await advance(hass, freezer, 14)
     assert len(fake_api.requests) == 1
 
     await advance(hass, freezer, 2)
@@ -118,23 +159,23 @@ async def test_sensor_recovers_after_failure(
     freezer: FrozenDateTimeFactory,
     caplog: pytest.LogCaptureFixture,
 ) -> None:
-    await set_up(hass, make_entry(hass, update_interval=10))
+    await set_up(hass, make_entry(hass))
 
-    fake_api.answer(OSError("down"))
-    await advance(hass, freezer, 21)
+    fake_api.answer(DOWN)
+    await advance(hass, freezer, 31)
     assert hass.states.get(SENSOR).state == STATE_UNAVAILABLE
     errors = [r.getMessage() for r in caplog.records if r.levelname == "ERROR"]
     assert len(errors) == 1
     assert RUCAPTCHA in errors[0]
 
-    fake_api.answer("7")
-    await advance(hass, freezer, 11)
+    fake_api.answer(7)
+    await advance(hass, freezer, 16)
     assert hass.states.get(SENSOR).state == "7.0"
 
 
 async def test_both_services(hass: HomeAssistant, fake_api: FakeApi) -> None:
-    fake_api.answer("1", domain=RUCAPTCHA)
-    fake_api.answer("2", domain=TWOCAPTCHA)
+    fake_api.answer(1, domain=RUCAPTCHA)
+    fake_api.answer(2, domain=TWOCAPTCHA)
     make_entry(hass, RUCAPTCHA)
     await set_up(hass, make_entry(hass, TWOCAPTCHA))
 
@@ -165,7 +206,7 @@ async def test_upgrade_without_api_then_new_key(
     await hass.async_block_till_done()
     assert er.async_get(hass).async_get(entity_id) is None
 
-    fake_api.answer("7")
+    fake_api.answer(7)
     await set_up(hass, make_entry(hass, TWOCAPTCHA))
 
     assert hass.states.get(entity_id).state == "7.0"

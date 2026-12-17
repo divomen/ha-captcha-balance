@@ -1,15 +1,23 @@
-"""Shared fixtures: a fake captcha API at the http.client boundary."""
+"""Shared fixtures: a fake captcha API behind Home Assistant's aiohttp session."""
 from __future__ import annotations
 
-import json
 from collections.abc import Generator
+import json
+import re
 from types import SimpleNamespace
+from typing import Any
 from unittest.mock import patch
-from urllib.parse import parse_qs, urlsplit
 
 import pytest
+from pytest_homeassistant_custom_component.test_util.aiohttp import (
+    AiohttpClientMocker,
+    AiohttpClientMockResponse,
+)
+from yarl import URL
 
-from custom_components.captcha_balance import api, coordinator
+from custom_components.captcha_balance import coordinator
+
+API_URL = re.compile(r"^https://api\.[^/]+/getBalance$")
 
 
 class FakeApi:
@@ -17,66 +25,43 @@ class FakeApi:
 
     def __init__(self) -> None:
         self.requests: list[tuple[str, str]] = []
-        self.timeouts: list[float | None] = []
-        self.open_connections = 0
         self.answers: dict[str, list[tuple[int, bytes] | Exception]] = {}
 
     def answer(self, *answers: object, domain: str = "*") -> None:
-        """Set the next answers: a balance, an error code or an exception."""
+        """Set the next answers: a balance, an error code, (status, body) or an exception."""
         self.answers[domain] = [self._encode(answer) for answer in answers]
 
     @staticmethod
     def _encode(answer: object) -> tuple[int, bytes] | Exception:
         if isinstance(answer, (Exception, tuple)):
             return answer
-        status = 0 if str(answer).startswith(("ERROR", "IP_")) else 1
-        return 200, json.dumps({"status": status, "request": str(answer)}).encode()
+        if str(answer).startswith(("ERROR", "IP_")):
+            result: dict[str, Any] = {"errorId": 1, "errorCode": str(answer)}
+        else:
+            result = {"errorId": 0, "balance": answer}
+        return 200, json.dumps(result).encode()
 
-    def handle(self, domain: str, url: str) -> tuple[int, bytes]:
+    async def respond(
+        self, method: str, url: URL, data: dict[str, Any]
+    ) -> AiohttpClientMockResponse:
         """Record one request and return its answer."""
-        parts = urlsplit(url)
-        query = parse_qs(parts.query)
-        assert parts.path == "/res.php"
-        assert (query["action"], query["json"]) == (["getbalance"], ["1"])
-        self.requests.append((domain, query["key"][0]))
-        script = self.answers.get(domain) or self.answers["*"]
+        api_domain = url.host.removeprefix("api.")
+        self.requests.append((api_domain, data["clientKey"]))
+        script = self.answers.get(api_domain) or self.answers["*"]
         answer = script.pop(0) if len(script) > 1 else script[0]
         if isinstance(answer, Exception):
-            raise answer
-        return answer
+            return AiohttpClientMockResponse(method, url, exc=answer)
+        status, body = answer
+        return AiohttpClientMockResponse(method, url, status=status, response=body)
 
 
 @pytest.fixture
-def fake_api() -> Generator[FakeApi]:
-    """Replace the HTTPS connection with the fake API."""
+def fake_api(aioclient_mock: AiohttpClientMocker) -> FakeApi:
+    """Route balance requests to the fake API."""
     fake = FakeApi()
-    fake.answer("42.5")
-
-    class Response:
-        def __init__(self, status: int, body: bytes) -> None:
-            self.status = status
-            self._body = body
-
-        def read(self) -> bytes:
-            return self._body
-
-    class Connection:
-        def __init__(self, host: str, timeout: float | None = None) -> None:
-            self._host = host
-            fake.timeouts.append(timeout)
-            fake.open_connections += 1
-
-        def request(self, method: str, url: str) -> None:
-            self._response = Response(*fake.handle(self._host, url))
-
-        def getresponse(self) -> Response:
-            return self._response
-
-        def close(self) -> None:
-            fake.open_connections -= 1
-
-    with patch.object(api.http.client, "HTTPSConnection", Connection):
-        yield fake
+    fake.answer(42.5)
+    aioclient_mock.post(API_URL, side_effect=fake.respond)
+    return fake
 
 
 @pytest.fixture
