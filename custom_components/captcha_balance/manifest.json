@@ -1,6 +1,7 @@
 {
   "domain": "captcha_balance",
   "name": "RuCaptcha / 2Captcha",
+  "categories": ["computers_network.cloud_developer_tools"],
   "codeowners": ["@divomen"],
   "config_flow": true,
   "documentation": "https://github.com/divomen/ha-captcha-balance",
