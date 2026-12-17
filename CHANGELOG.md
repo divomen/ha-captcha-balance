@@ -2,6 +2,11 @@
 
 All notable changes to this project will be documented in this file.
 
+## [1.3.1] - 2026-12-17
+
+### Added
+- Integration icon, shown in Home Assistant 2026.3 and newer and in the Marketplace
+
 ## [1.3.0] - 2026-12-16
 
 Requires Home Assistant 2025.8 or newer.
