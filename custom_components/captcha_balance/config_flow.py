@@ -1,89 +1,138 @@
 """Config flow for RuCaptcha / 2Captcha integration."""
 from __future__ import annotations
 
+from collections.abc import Mapping
 import logging
 from typing import Any
 
 import voluptuous as vol
 
-from homeassistant import config_entries
+from homeassistant.config_entries import (
+    ConfigEntry,
+    ConfigFlow,
+    ConfigFlowResult,
+    OptionsFlowWithReload,
+)
 from homeassistant.core import callback
-from homeassistant.data_entry_flow import FlowResult
+from homeassistant.helpers.aiohttp_client import async_get_clientsession
 
 from .api import CaptchaApiError, CaptchaAuthError, get_balance
-from .const import API_DOMAINS, CURRENCIES, DEFAULT_API_DOMAIN, DOMAIN
+from .const import API_DOMAINS, CURRENCIES, DEFAULT_API_DOMAIN, DEFAULT_CURRENCIES, DOMAIN
+from .coordinator import entry_currency
 
 _LOGGER = logging.getLogger(__name__)
 
-STEP_USER_DATA_SCHEMA = vol.Schema(
+USER_SCHEMA = vol.Schema(
     {
+        vol.Required("api_domain", default=DEFAULT_API_DOMAIN): vol.In(API_DOMAINS),
         vol.Required("api_key"): str,
-        vol.Optional("api_domain", default=DEFAULT_API_DOMAIN): vol.In(list(API_DOMAINS.keys())),
-        vol.Optional("update_interval", default=1): vol.All(vol.Coerce(int), vol.Range(min=1, max=1440)),
-        vol.Optional("currency", default="RUB"): vol.In(CURRENCIES),
     }
 )
+API_KEY_SCHEMA = vol.Schema({vol.Required("api_key"): str})
 
 
-class ConfigFlow(config_entries.ConfigFlow, domain=DOMAIN):
-    """Handle a config flow for RuCaptcha."""
+class CaptchaConfigFlow(ConfigFlow, domain=DOMAIN):
+    """Add a service, and replace its API key."""
 
     VERSION = 1
 
     @staticmethod
     @callback
-    def async_get_options_flow(config_entry):
+    def async_get_options_flow(config_entry: ConfigEntry) -> CaptchaOptionsFlow:
         """Get the options flow for this handler."""
-        return OptionsFlowHandler()
+        return CaptchaOptionsFlow()
 
     async def async_step_user(
         self, user_input: dict[str, Any] | None = None
-    ) -> FlowResult:
-        """Handle the initial step."""
+    ) -> ConfigFlowResult:
+        """Add a service."""
         errors: dict[str, str] = {}
         if user_input is not None:
             api_domain = user_input["api_domain"]
-            try:
-                await self.hass.async_add_executor_job(
-                    get_balance, user_input["api_key"], api_domain
-                )
-            except CaptchaAuthError:
-                errors["base"] = "invalid_auth"
-            except CaptchaApiError as err:
-                _LOGGER.warning("Cannot read the balance from %s: %s", api_domain, err)
-                errors["base"] = "cannot_connect"
-            except Exception:  # pylint: disable=broad-except
-                _LOGGER.exception("Unexpected exception")
-                errors["base"] = "unknown"
-            else:
-                self._async_abort_entries_match({"api_domain": api_domain})
+            self._async_abort_entries_match({"api_domain": api_domain})
+            errors = await self._async_check_api_key(user_input["api_key"], api_domain)
+            if not errors:
                 return self.async_create_entry(
-                    title=API_DOMAINS[api_domain], data=user_input
+                    title=API_DOMAINS[api_domain],
+                    data=user_input | {"currency": DEFAULT_CURRENCIES[api_domain]},
                 )
 
         return self.async_show_form(
-            step_id="user", data_schema=STEP_USER_DATA_SCHEMA, errors=errors
+            step_id="user", data_schema=USER_SCHEMA, errors=errors
         )
 
+    async def async_step_reauth(
+        self, entry_data: Mapping[str, Any]
+    ) -> ConfigFlowResult:
+        """Ask for a new API key after the service rejected the stored one."""
+        return await self.async_step_reauth_confirm()
 
-class OptionsFlowHandler(config_entries.OptionsFlowWithReload):
-    """Handle options flow for RuCaptcha."""
+    async def async_step_reauth_confirm(
+        self, user_input: dict[str, Any] | None = None
+    ) -> ConfigFlowResult:
+        """Replace a rejected API key."""
+        return await self._async_step_new_api_key(
+            "reauth_confirm", self._get_reauth_entry(), user_input
+        )
+
+    async def async_step_reconfigure(
+        self, user_input: dict[str, Any] | None = None
+    ) -> ConfigFlowResult:
+        """Replace the API key at the user's request."""
+        return await self._async_step_new_api_key(
+            "reconfigure", self._get_reconfigure_entry(), user_input
+        )
+
+    async def _async_step_new_api_key(
+        self, step_id: str, entry: ConfigEntry, user_input: dict[str, Any] | None
+    ) -> ConfigFlowResult:
+        """Ask for an API key, check it and store it in the entry."""
+        api_domain = entry.data["api_domain"]
+        errors: dict[str, str] = {}
+        if user_input is not None:
+            errors = await self._async_check_api_key(user_input["api_key"], api_domain)
+            if not errors:
+                return self.async_update_reload_and_abort(
+                    entry, data_updates={"api_key": user_input["api_key"]}
+                )
+
+        return self.async_show_form(
+            step_id=step_id,
+            data_schema=API_KEY_SCHEMA,
+            errors=errors,
+            description_placeholders={"service": API_DOMAINS[api_domain]},
+        )
+
+    async def _async_check_api_key(self, api_key: str, api_domain: str) -> dict[str, str]:
+        """Read the balance once; return the form errors."""
+        try:
+            await get_balance(async_get_clientsession(self.hass), api_key, api_domain)
+        except CaptchaAuthError:
+            return {"base": "invalid_auth"}
+        except CaptchaApiError as err:
+            _LOGGER.warning("Cannot read the balance from %s: %s", api_domain, err)
+            return {"base": "cannot_connect"}
+        except Exception:  # noqa: BLE001
+            _LOGGER.exception("Unexpected error while checking the API key")
+            return {"base": "unknown"}
+        return {}
+
+
+class CaptchaOptionsFlow(OptionsFlowWithReload):
+    """Change the currency label."""
 
     async def async_step_init(
         self, user_input: dict[str, Any] | None = None
-    ) -> FlowResult:
-        """Handle options flow."""
+    ) -> ConfigFlowResult:
+        """Show the options form."""
         if user_input is not None:
-            return self.async_create_entry(title="", data=user_input)
+            return self.async_create_entry(data=user_input)
 
-        settings = {**self.config_entry.data, **self.config_entry.options}
         options_schema = vol.Schema(
             {
-                vol.Optional(
-                    "update_interval", default=settings["update_interval"]
-                ): vol.All(vol.Coerce(int), vol.Range(min=1, max=1440)),
-                vol.Optional("currency", default=settings["currency"]): vol.In(CURRENCIES),
+                vol.Required(
+                    "currency", default=entry_currency(self.config_entry)
+                ): vol.In(CURRENCIES),
             }
         )
-
         return self.async_show_form(step_id="init", data_schema=options_schema)

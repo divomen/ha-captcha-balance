@@ -19,17 +19,16 @@ TWOCAPTCHA = "2captcha.com"
 def make_entry(
     hass: HomeAssistant,
     api_domain: str = RUCAPTCHA,
-    update_interval: int = 60,
     **kwargs: object,
 ) -> MockConfigEntry:
-    """Add a config entry as versions 1.2.x and later store it."""
+    """Add a config entry as versions 1.2.x and 1.3.x stored it."""
     entry = MockConfigEntry(
         domain=DOMAIN,
         title=api_domain,
         data={
             "api_key": "k" * 32,
             "api_domain": api_domain,
-            "update_interval": update_interval,
+            "update_interval": 1,
             "currency": "RUB",
         },
         **kwargs,

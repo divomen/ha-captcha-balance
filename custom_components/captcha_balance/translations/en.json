@@ -3,33 +3,53 @@
     "step": {
       "user": {
         "title": "RuCaptcha / 2Captcha",
-        "description": "Set up your RuCaptcha or 2Captcha integration to monitor your balance.",
+        "description": "Monitor the balance of your RuCaptcha or 2Captcha account.",
         "data": {
-          "api_key": "API Key",
           "api_domain": "Service",
-          "update_interval": "Update Interval (minutes)",
-          "currency": "Currency"
+          "api_key": "API key"
+        }
+      },
+      "reauth_confirm": {
+        "title": "New API key",
+        "description": "{service} rejected the stored API key. Enter the current key from your account.",
+        "data": {
+          "api_key": "API key"
+        }
+      },
+      "reconfigure": {
+        "title": "Change API key",
+        "description": "Enter the new {service} API key.",
+        "data": {
+          "api_key": "API key"
         }
       }
     },
     "error": {
-      "cannot_connect": "Failed to connect to API",
+      "cannot_connect": "Failed to connect to the service",
       "invalid_auth": "Invalid API key",
       "unknown": "Unexpected error"
     },
     "abort": {
-      "already_configured": "This service is already configured"
+      "already_configured": "This service is already configured",
+      "reauth_successful": "The API key was updated",
+      "reconfigure_successful": "The API key was updated"
     }
   },
   "options": {
     "step": {
       "init": {
-        "title": "RuCaptcha / 2Captcha Options",
-        "description": "Configure your integration options.",
+        "title": "RuCaptcha / 2Captcha options",
+        "description": "The currency is only a label: the service returns the balance in the currency of your account.",
         "data": {
-          "update_interval": "Update Interval (minutes)",
           "currency": "Currency"
         }
+      }
+    }
+  },
+  "entity": {
+    "sensor": {
+      "balance": {
+        "name": "Balance"
       }
     }
   }
