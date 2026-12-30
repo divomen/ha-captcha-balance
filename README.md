@@ -7,14 +7,16 @@ Requires Home Assistant 2025.8 or newer.
 ## Installation
 
 **Home Assistant 2026.11 and newer (Marketplace)**
-1. Go to Settings > Marketplace and select **Add from link**
-2. Enter `divomen/ha-captcha-balance` and select **Add**
-3. Open the repository and select **Install**
+1. Go to Settings > Marketplace and search for "RuCaptcha / 2Captcha balance"
+2. Open the repository and select **Install**
 
 **Older versions with HACS**
-1. In HACS, open the three-dots menu and select **Custom repositories**
-2. Add `https://github.com/divomen/ha-captcha-balance` with the type **Integration**
-3. Find "RuCaptcha / 2Captcha balance" and install it, then restart Home Assistant
+1. In HACS, search for "RuCaptcha / 2Captcha balance"
+2. Open the repository, select **Download**, then restart Home Assistant
+
+**If the search does not find it**, add the repository by its address, then install it as above:
+- Marketplace: select **Add from link**, enter `divomen/ha-captcha-balance` and select **Add**
+- HACS: open the three-dots menu, select **Custom repositories** and add `https://github.com/divomen/ha-captcha-balance` with the type **Integration**
 
 **By hand:** copy `custom_components/captcha_balance` into your `custom_components` directory and restart Home Assistant.
 
