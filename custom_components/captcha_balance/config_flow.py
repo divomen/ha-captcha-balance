@@ -15,6 +15,11 @@ from homeassistant.config_entries import (
 )
 from homeassistant.core import callback
 from homeassistant.helpers.aiohttp_client import async_get_clientsession
+from homeassistant.helpers.selector import (
+    TextSelector,
+    TextSelectorConfig,
+    TextSelectorType,
+)
 
 from .api import CaptchaApiError, CaptchaAuthError, get_balance
 from .const import API_DOMAINS, CURRENCIES, DEFAULT_API_DOMAIN, DEFAULT_CURRENCIES, DOMAIN
@@ -22,13 +27,14 @@ from .coordinator import entry_currency
 
 _LOGGER = logging.getLogger(__name__)
 
+API_KEY_SELECTOR = TextSelector(TextSelectorConfig(type=TextSelectorType.PASSWORD))
 USER_SCHEMA = vol.Schema(
     {
         vol.Required("api_domain", default=DEFAULT_API_DOMAIN): vol.In(API_DOMAINS),
-        vol.Required("api_key"): str,
+        vol.Required("api_key"): API_KEY_SELECTOR,
     }
 )
-API_KEY_SCHEMA = vol.Schema({vol.Required("api_key"): str})
+API_KEY_SCHEMA = vol.Schema({vol.Required("api_key"): API_KEY_SELECTOR})
 
 
 class CaptchaConfigFlow(ConfigFlow, domain=DOMAIN):

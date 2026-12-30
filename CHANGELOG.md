@@ -2,6 +2,11 @@
 
 All notable changes to this project will be documented in this file.
 
+## [1.4.1] - 2026-12-30
+
+### Fixed
+- The API key is hidden while it is typed, when adding a service, on re-authentication and in **Reconfigure**
+
 ## [1.4.0] - 2026-12-17
 
 ### Added

@@ -14,6 +14,7 @@ from homeassistant.config_entries import (
 )
 from homeassistant.core import HomeAssistant
 from homeassistant.data_entry_flow import FlowResultType
+from homeassistant.helpers.selector import TextSelector, TextSelectorType
 
 import custom_components.captcha_balance as integration
 from custom_components.captcha_balance.const import DOMAIN
@@ -25,12 +26,20 @@ SENSOR = "sensor.rucaptcha_balance"
 USER_INPUT = {"api_domain": RUCAPTCHA, "api_key": "n" * 32}
 
 
+def assert_api_key_is_hidden(form: dict) -> None:
+    """The form must not show the API key while it is typed."""
+    selector = form["data_schema"].schema["api_key"]
+    assert isinstance(selector, TextSelector)
+    assert selector.config["type"] == TextSelectorType.PASSWORD
+
+
 async def submit(hass: HomeAssistant, user_input: dict = USER_INPUT) -> dict:
     """Open the add form and submit it."""
     form = await hass.config_entries.flow.async_init(
         DOMAIN, context={"source": SOURCE_USER}
     )
     assert form["type"] is FlowResultType.FORM
+    assert_api_key_is_hidden(form)
     result = await hass.config_entries.flow.async_configure(form["flow_id"], user_input)
     await hass.async_block_till_done()
     return result
@@ -107,6 +116,8 @@ async def test_reauth_after_the_key_is_rejected(
         flow["flow_id"], {"api_key": "still wrong"}
     )
     assert result["errors"] == {"base": "invalid_auth"}
+    assert result["step_id"] == "reauth_confirm"
+    assert_api_key_is_hidden(result)
 
     fake_api.answer(7)
     result = await hass.config_entries.flow.async_configure(
@@ -131,6 +142,7 @@ async def test_reconfigure_changes_the_key(
         DOMAIN, context={"source": SOURCE_RECONFIGURE, "entry_id": entry.entry_id}
     )
     assert form["step_id"] == "reconfigure"
+    assert_api_key_is_hidden(form)
     fake_api.answer(3)
     result = await hass.config_entries.flow.async_configure(
         form["flow_id"], {"api_key": "new key"}
